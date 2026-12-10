@@ -1,6 +1,6 @@
 # Query Forge
 
-Start with a query, then inspect the work its plan actually performs:
+Here is a query and the work each plan does to answer it:
 
 ```sql
 SELECT a.segment, COUNT(*) AS n, SUM(e.value) AS total
@@ -10,7 +10,7 @@ WHERE m.tag='keep' AND e.value>=10
 GROUP BY a.segment;
 ```
 
-The [saved plan comparison](explain/demo.json) returns the same two groups with both executors. The reference checks 100,644 nested-loop pairs. The optimized plan builds 31 hash rows and performs 805 probes. Projection pushdown materializes 2,568 cells instead of 5,132. Predicate applications increase from 99 to 1,204 because the filters run earlier; these counters are different kinds of work, not a latency ratio.
+In the [saved plan comparison](explain/demo.json), both executors return the same two groups. The reference checks 100,644 nested-loop pairs; the optimized plan builds 31 hash rows and makes 805 probes. With projection pushdown it materializes 2,568 cells instead of 5,132. Because the filters run earlier, predicate applications go up from 99 to 1,204. The counters measure different kinds of work; they are not a latency ratio.
 
 ## Inspect a plan
 
@@ -22,7 +22,7 @@ python -m query_forge query --sql "SELECT account_id, SUM(value) FROM events GRO
 python -m unittest discover -s conformance -v
 ```
 
-Python 3.11+ and its standard library are sufficient. `--reference` selects the original join order and nested loops; `--batch-size` controls operator batches. The CLI uses a seeded catalog, while `Engine` and `Table` accept other typed input snapshots. SQL proposed by an agent follows the same parser and binder as any other input.
+Query Forge needs Python 3.11 or newer and nothing outside the standard library. `--reference` keeps the original join order and uses nested loops; `--batch-size` sets the operator batch size. The CLI uses a seeded catalog. For other data, build typed `Table` snapshots and pass them to `Engine`. SQL written by an agent goes through the same parser and binder as any other input.
 
 ## Compilation and execution
 
@@ -40,17 +40,17 @@ flowchart LR
   Q[SQLite oracle] --> C
 ```
 
-The grammar covers selected columns or unqualified `*`, aliases, inner equijoins, comparisons, NULL predicates, boolean expressions, five aggregates, grouping, and LIMIT. It excludes ordering, outer joins, subqueries, DDL/DML, arbitrary functions, and text/numeric affinity coercion. Unsupported SQL fails instead of being delegated to SQLite or Python evaluation.
+The grammar covers selected columns or unqualified `*`, aliases, inner equijoins, comparisons, NULL predicates, boolean expressions, five aggregates, grouping, and LIMIT. It excludes ordering, outer joins, subqueries, DDL/DML, arbitrary functions, and text/numeric affinity coercion. Unsupported SQL fails with an error; the engine never hands it to SQLite or to Python evaluation.
 
-NULL comparisons yield UNKNOWN; filters keep TRUE only. Hash buckets exclude NULL keys and retain duplicate cross products. NULL grouping keys form one group. Empty global aggregates return one row with COUNT zero and other results NULL; grouped empty input returns no rows.
+A comparison with NULL yields UNKNOWN, and filters keep only rows where the condition is TRUE. Hash buckets skip NULL keys and keep duplicate cross products. NULL grouping keys form one group. A global aggregate over empty input returns one row, with COUNT zero and the other results NULL; a grouped aggregate over empty input returns no rows.
 
-## When an aggregate refuses input
+## Numeric aggregates and LIMIT
 
-Join order can change both floating rounding and intermediate integer overflow. SUM/AVG therefore use exact accumulators with conservative order-stability certificates. INTEGER SUM bounds positive and negative subtotals separately. Floating aggregation requires a common binary grid whose scaled absolute subtotal fits 53 bits and whose absolute-value bound remains finite.
+Join order can change floating-point rounding, and it can decide whether an intermediate integer sum overflows. SUM and AVG therefore use exact accumulators with conservative order-stability certificates. INTEGER SUM bounds the positive and negative subtotals separately. Floating-point aggregation needs a common binary grid on which the scaled absolute subtotal fits in 53 bits and the absolute-value bound stays finite.
 
-`1e16,-1e16,1` and some otherwise valid SQLite decimal sequences are rejected consistently by both plans. The certificate is intentionally narrower than arbitrary finite SQL aggregation. It prevents a join rewrite from silently changing the answer; the [SQL and numeric contract](manual/sql-and-numeric-contract.md) derives the rule.
+Both plans reject `1e16,-1e16,1` and some decimal sequences that SQLite accepts. The certificate is intentionally narrower than arbitrary finite SQL aggregation. It prevents a join rewrite from silently changing the answer. The [SQL and numeric contract](manual/sql-and-numeric-contract.md) derives the rule.
 
-LIMIT without ORDER BY also has no specified row choice. Differential checks enforce cardinality and duplicate-aware membership in the unlimited SQLite result rather than assuming its physical ordering.
+LIMIT without ORDER BY does not specify which rows come back. The differential checks test the row count and duplicate-aware membership in the unlimited SQLite result, and they make no assumption about SQLite's physical row order.
 
 ## Repository guide
 
@@ -65,4 +65,4 @@ tools/review_mutations.py        targeted NULL and multiplicity regressions
 tools/check_engine.py            repository checker
 ```
 
-The [plan-work record](manual/plan-work-counts.md) includes 75 seeded differential queries, with catalog analysis reported separately. The [conformance findings](manual/conformance-findings.md) cover randomized checks and cancellation regressions. Operators exchange Python batches, not native SIMD vectors. Hash joins keep a build side in memory; there is no spill, index, distributed backend, or host resource sandbox.
+The [plan-work record](manual/plan-work-counts.md) includes 75 seeded differential queries, with catalog analysis reported separately. The [conformance findings](manual/conformance-findings.md) cover randomized checks and cancellation regressions. Operators pass Python batches to each other and do not use native SIMD vectors. Hash joins keep the build side in memory, and there is no spill, index, distributed backend, or host resource sandbox.
